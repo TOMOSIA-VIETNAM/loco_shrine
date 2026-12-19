@@ -122,6 +122,6 @@ ShrineRoutes::new(shrine)
 
 `cargo test --features "image s3 remote_url"`
 
-## ライセンス
+## プロジェクト
 
-MIT
+[コントリビュート](CONTRIBUTING.md) | [セキュリティポリシー](SECURITY.md) | [MIT ライセンス](LICENSE)

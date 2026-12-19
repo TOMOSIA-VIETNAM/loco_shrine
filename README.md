@@ -121,6 +121,6 @@ The `todo_app` example wires it up with `settings.shrine.require_auth` and `sett
 
 `cargo test --features "image s3 remote_url"`
 
-## License
+## Project
 
-MIT
+[Contributing](CONTRIBUTING.md) | [Security policy](SECURITY.md) | [MIT License](LICENSE)

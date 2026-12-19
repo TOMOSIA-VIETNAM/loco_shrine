@@ -120,6 +120,6 @@ Ví dụ `todo_app` cấu hình qua `settings.shrine.require_auth` và `settings
 
 `cargo test --features "image s3 remote_url"`
 
-## License
+## Dự án
 
-MIT
+[Đóng góp](CONTRIBUTING.md) | [Chính sách bảo mật](SECURITY.md) | [Giấy phép MIT](LICENSE)
