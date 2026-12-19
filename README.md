@@ -1,6 +1,12 @@
 # loco_shrine
 
-**English** · [Tiếng Việt](README.vi.md) · [日本語](README.ja.md)
+[![CI](https://github.com/TOMOSIA-VIETNAM/loco_shrine/actions/workflows/ci.yml/badge.svg)](https://github.com/TOMOSIA-VIETNAM/loco_shrine/actions/workflows/ci.yml)
+[![Crates.io](https://img.shields.io/crates/v/loco_shrine.svg)](https://crates.io/crates/loco_shrine)
+[![docs.rs](https://img.shields.io/docsrs/loco_shrine)](https://docs.rs/loco_shrine)
+[![Downloads](https://img.shields.io/crates/d/loco_shrine.svg)](https://crates.io/crates/loco_shrine)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**English** | [Tiếng Việt](README.vi.md) | [日本語](README.ja.md)
 
 File attachments for [Loco](https://loco.rs), a Rust port of Ruby's [Shrine](https://shrinerb.com).
 

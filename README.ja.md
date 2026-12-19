@@ -1,6 +1,12 @@
 # loco_shrine
 
-[English](README.md) · [Tiếng Việt](README.vi.md) · **日本語**
+[![CI](https://github.com/TOMOSIA-VIETNAM/loco_shrine/actions/workflows/ci.yml/badge.svg)](https://github.com/TOMOSIA-VIETNAM/loco_shrine/actions/workflows/ci.yml)
+[![Crates.io](https://img.shields.io/crates/v/loco_shrine.svg)](https://crates.io/crates/loco_shrine)
+[![docs.rs](https://img.shields.io/docsrs/loco_shrine)](https://docs.rs/loco_shrine)
+[![Downloads](https://img.shields.io/crates/d/loco_shrine.svg)](https://crates.io/crates/loco_shrine)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+[English](README.md) | [Tiếng Việt](README.vi.md) | **日本語**
 
 [Loco](https://loco.rs) 向けのファイル添付ライブラリです。Ruby の [Shrine](https://shrinerb.com) を Rust に移植しました。
 
