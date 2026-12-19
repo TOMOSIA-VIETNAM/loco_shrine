@@ -6,7 +6,11 @@ version = "0.1.0"
 edition = "2021"
 description = "File attachment toolkit for the Loco framework, a Rust port of Ruby's Shrine"
 license = "MIT"
-publish = false
+repository = "https://github.com/TOMOSIA-VIETNAM/loco_shrine"
+readme = "README.md"
+keywords = ["loco", "shrine", "upload", "attachment", "s3"]
+categories = ["web-programming", "filesystem"]
+exclude = [".github/", "target/"]
 
 [features]
 default = []
@@ -35,6 +39,7 @@ mime_guess = "2"
 infer = "0.19"
 imagesize = "0.14"
 sha2 = "0.10"
+hmac = "0.12"
 md-5 = "0.10"
 hex = "0.4"
 base64 = "0.22"

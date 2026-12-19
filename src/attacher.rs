@@ -514,34 +514,34 @@ impl Attacher {
         .await
     }
 
-    /// Re-extract the metadata of the attached file and store it
-    /// (`refresh_metadata` plugin). The change is persisted by saving
-    /// [`Attacher::data`].
+    /// Re-extract the metadata from the attached file's content
+    /// (`refresh_metadata` plugin), without re-uploading it.
+    ///
+    /// Use it for files uploaded straight to the storage (presigned
+    /// uploads): their metadata comes from the client and can't be trusted.
+    /// Call [`Attacher::validate`] afterwards.
     ///
     /// # Errors
     /// On storage failures.
     pub async fn refresh_metadata(&mut self) -> Result<()> {
         let file = self.file_or_err()?.clone();
-        let data = file.open().await?;
         let upload = Upload {
-            data,
+            data: file.open().await?,
             filename: file.original_filename().map(str::to_owned),
             content_type: file.mime_type().map(str::to_owned),
         };
-        let refreshed = self
-            .shrine
-            .upload(
-                Input::Raw(upload),
-                file.storage_key(),
-                UploadOpts {
-                    extract_metadata: ExtractMetadata::Always,
-                    location: Some(file.id().to_owned()),
-                    context: self.context.clone(),
-                    ..UploadOpts::default()
-                },
-            )
-            .await?;
-        self.file = Some(refreshed);
+        let opts = UploadOpts {
+            extract_metadata: ExtractMetadata::Always,
+            context: self.context.clone(),
+            ..UploadOpts::default()
+        };
+        let metadata = self.shrine.build_metadata(&upload, Some(&file), &opts)?;
+        self.file = Some(UploadedFile::new(
+            self.shrine.clone(),
+            file.id().to_owned(),
+            file.storage_key().to_owned(),
+            metadata,
+        ));
         Ok(())
     }
 

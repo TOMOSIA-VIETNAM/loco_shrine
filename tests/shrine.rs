@@ -4,8 +4,8 @@ use axum::{body::Body, http::Request, Router};
 use http_body_util::BodyExt;
 use loco_shrine::{
     plugins::{
-        download_endpoint, upload_endpoint, DetermineMimeType, PrettyLocation, Signature,
-        StoreDimensions, Validation,
+        download_endpoint, presign_endpoint, upload_endpoint, Authorizer, DetermineMimeType,
+        PrettyLocation, Signature, StoreDimensions, Validation,
     },
     storage::{FileSystem, Memory},
     Attacher, Context, Error, Shrine, ShrineBuilder, Upload, UploadOpts,
@@ -407,4 +407,211 @@ fn data_uri_parsing() {
     let up = Upload::from_data_uri("data:,a%20b").unwrap();
     assert_eq!(&up.data[..], b"a b");
     assert!(Upload::from_data_uri("nope").is_err());
+}
+
+#[tokio::test]
+async fn refresh_metadata_replaces_forged_client_metadata() {
+    let (b, cache, _) = base();
+    let shrine = b
+        .plugin(DetermineMimeType)
+        .plugin(Validation::new().allowed_mime_types(["image/png"]))
+        .remove_invalid(true)
+        .build()
+        .unwrap();
+    // a file uploaded "directly" to the cache, with metadata made up by the client
+    use loco_shrine::storage::{Storage, UploadOptions};
+    cache
+        .upload("just text".into(), "abc.png", &UploadOptions::default())
+        .await
+        .unwrap();
+    let forged = json!({"id": "abc.png", "storage": "cache",
+        "metadata": {"filename": "abc.png", "size": 9, "mime_type": "image/png"}});
+    let mut a = Attacher::new(&shrine);
+    a.assign(forged).await.unwrap();
+    assert!(
+        a.errors().is_empty(),
+        "client metadata is trusted until refreshed"
+    );
+    a.refresh_metadata().await.unwrap();
+    assert_eq!(a.file().unwrap().mime_type(), Some("text/plain"));
+    a.validate().await.unwrap();
+    assert_eq!(a.errors().len(), 1);
+    assert!(
+        !a.attached() && cache.is_empty().await,
+        "invalid file removed"
+    );
+}
+
+#[tokio::test]
+async fn signed_download_urls_expire_and_cannot_be_forged() {
+    use loco_shrine::plugins::{SignedUrlError, UrlSigner};
+    use std::time::Duration;
+
+    let (b, _, _) = base();
+    let shrine = b.build().unwrap();
+    let signer = UrlSigner::new("secret-1");
+    let app: Router = Router::new().route(
+        "/attachments/{storage}/{*id}",
+        download_endpoint::handler_signed(shrine.clone(), vec!["store".into()], signer.clone()),
+    );
+    let file = shrine
+        .upload(text("a.txt", "secret data"), "store", UploadOpts::default())
+        .await
+        .unwrap();
+    let get = |uri: String| {
+        let app = app.clone();
+        async move {
+            app.oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .status()
+        }
+    };
+
+    let url = download_endpoint::signed_url(
+        "/attachments",
+        &file,
+        &signer,
+        Some(Duration::from_secs(60)),
+    );
+    assert_eq!(get(url.clone()).await, 200);
+    assert_eq!(
+        get(download_endpoint::url("/attachments", &file)).await,
+        403,
+        "unsigned"
+    );
+    // signature made for another file / with another secret / tampered expiry
+    let other = shrine
+        .upload(text("b.txt", "b"), "store", UploadOpts::default())
+        .await
+        .unwrap();
+    let query = url.split_once('?').unwrap().1;
+    assert_eq!(
+        get(format!(
+            "{}?{query}",
+            download_endpoint::url("/attachments", &other)
+        ))
+        .await,
+        403
+    );
+    let forged = download_endpoint::signed_url(
+        "/attachments",
+        &file,
+        &UrlSigner::new("other"),
+        Some(Duration::from_secs(60)),
+    );
+    assert_eq!(get(forged).await, 403);
+    let extended = url.replacen("expires_at=", "expires_at=9", 1);
+    assert_eq!(get(extended).await, 403);
+
+    // expired
+    let path = format!("store/{}", file.id());
+    let expired = UrlSigner::new("secret-1");
+    let mut params = std::collections::HashMap::new();
+    params.insert("expires_at".to_owned(), "1".to_owned());
+    params.insert("signature".to_owned(), "00".to_owned());
+    assert_eq!(expired.verify(&path, &params), Err(SignedUrlError::Invalid));
+    assert_eq!(
+        signer.verify(&path, &Default::default()),
+        Err(SignedUrlError::Missing)
+    );
+}
+
+fn bearer_authorizer() -> Authorizer {
+    Authorizer::new(|head| async move {
+        match head
+            .headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+        {
+            Some("Bearer alice") => Ok(Context::new().user("alice")),
+            Some(_) => Err(upload_endpoint::HttpError::forbidden("nope")),
+            None => Err(upload_endpoint::HttpError::unauthorized("login")),
+        }
+    })
+}
+
+fn with_auth(mut req: Request<Body>, token: Option<&str>) -> Request<Body> {
+    if let Some(t) = token {
+        req.headers_mut()
+            .insert("authorization", format!("Bearer {t}").parse().unwrap());
+    }
+    req
+}
+
+#[tokio::test]
+async fn authorizer_guards_endpoints_and_scopes_locations_per_user() {
+    let (b, cache, _) = base();
+    let shrine = b
+        .plugin(PrettyLocation::new().per_user(true))
+        .build()
+        .unwrap();
+    let app: Router = Router::new()
+        .route(
+            "/upload",
+            upload_endpoint::handler(
+                shrine.clone(),
+                upload_endpoint::UploadEndpoint::default().authorize(bearer_authorizer()),
+            ),
+        )
+        .route(
+            "/presign",
+            presign_endpoint::handler_with(shrine.clone(), None, Some(bearer_authorizer())),
+        );
+
+    for (token, status) in [(None, 401), (Some("mallory"), 403)] {
+        let res = app
+            .clone()
+            .oneshot(with_auth(multipart("file", "a.txt", "x"), token))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), status);
+    }
+    assert_eq!(cache.len().await, 0, "rejected uploads store nothing");
+
+    let res = app
+        .clone()
+        .oneshot(with_auth(multipart("file", "a.txt", "x"), Some("alice")))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: serde_json::Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["id"].as_str().unwrap().starts_with("users/alice/"));
+
+    // presign: guarded too (memory storage can't presign -> 501 once authorized)
+    let get = |token| {
+        with_auth(
+            Request::builder()
+                .uri("/presign?filename=a.txt")
+                .body(Body::empty())
+                .unwrap(),
+            token,
+        )
+    };
+    assert_eq!(app.clone().oneshot(get(None)).await.unwrap().status(), 401);
+    assert_eq!(
+        app.clone()
+            .oneshot(get(Some("alice")))
+            .await
+            .unwrap()
+            .status(),
+        501
+    );
+}
+
+#[test]
+fn shrine_routes_builds() {
+    let (b, _, _) = base();
+    let shrine = b.build().unwrap();
+    let routes = loco_shrine::plugins::ShrineRoutes::new(shrine)
+        .prefix("/files")
+        .upload(Default::default())
+        .presign()
+        .download(["cache", "store"])
+        .authorize(bearer_authorizer())
+        .routes();
+    let paths: Vec<_> = routes.handlers.iter().map(|h| h.uri.clone()).collect();
+    assert_eq!(routes.prefix.as_deref(), Some("/files"));
+    assert_eq!(paths, ["/upload", "/presign", "/{storage}/{*id}"]);
 }

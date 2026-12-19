@@ -17,6 +17,9 @@
 //! | `upload_endpoint` | [`upload_endpoint`] |
 //! | `presign_endpoint` | [`presign_endpoint`] |
 //! | `download_endpoint` | [`download_endpoint`] |
+//! | signed URLs (`derivation_endpoint`'s `secret_key`, `expires_in`) | [`UrlSigner`], `download_endpoint::handler_signed` |
+//! | endpoint authentication / `upload_context` | none built in, like Shrine: wrap the routes with a middleware, or use [`Authorizer`] to reject and set the upload [`Context`] |
+//! | mounting all endpoints | [`ShrineRoutes`] |
 //! | `backgrounding` / `atomic_helpers` | [`backgrounding`], `Attacher::atomic_promote` |
 //! | `keep_files`, `delete_promoted`, `remove_invalid`, `default_url`, `url_options`, `mirroring`, `default_storage` | [`ShrineBuilder`] settings |
 //! | `type_predicates` | `UploadedFile::is_image` & co |
@@ -25,6 +28,7 @@
 //! | `remove_attachment` | `Attacher::remove` |
 //! | `instrumentation` | `tracing` events, target `shrine` |
 
+mod authorize;
 pub mod backgrounding;
 pub mod derivatives;
 pub mod download_endpoint;
@@ -35,13 +39,18 @@ mod metadata;
 pub mod presign_endpoint;
 #[cfg(feature = "remote_url")]
 pub mod remote_url;
+mod routes;
+mod signed_url;
 pub mod upload_endpoint;
 mod validation;
 
+pub use authorize::{Authorizer, RequestHead};
 pub use location::{DefaultLocation, PrettyLocation};
 pub use metadata::{
     DetermineMimeType, Signature, SignatureAlgorithm, SignatureFormat, StoreDimensions,
 };
+pub use routes::ShrineRoutes;
+pub use signed_url::{SignedUrlError, UrlSigner};
 pub use validation::Validation;
 
 use crate::{Context, Metadata, Result, ShrineBuilder, Upload, UploadedFile};

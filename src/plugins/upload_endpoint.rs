@@ -6,6 +6,34 @@
 //! ```ignore
 //! Routes::new().add("/upload", upload_endpoint::handler(shrine, UploadEndpoint::default()))
 //! ```
+//!
+//! # Authentication
+//!
+//! Like Shrine, the endpoints do no authentication themselves: they are plain
+//! axum handlers, so protect them with the framework. In Loco, wrap the route
+//! in a middleware that uses an auth extractor:
+//!
+//! ```ignore
+//! async fn require_jwt(_auth: auth::JWT, req: Request, next: Next) -> Response {
+//!     next.run(req).await // reached only with a valid token
+//! }
+//! Routes::new()
+//!     .add("/upload", upload_endpoint::handler(shrine, UploadEndpoint::default()))
+//!     .layer(axum::middleware::from_fn_with_state(ctx.clone(), require_jwt))
+//! ```
+//!
+//! Or give the endpoint an [`Authorizer`] (async hook that can reject the
+//! request and returns the upload `Context`, e.g. the current user for
+//! `per_user` locations), the equivalent of Shrine's `upload_context`:
+//!
+//! ```ignore
+//! UploadEndpoint::default().authorize(Authorizer::new(|head| async move { ... }))
+//! ```
+//!
+//! For finer control (per-user limits, roles) write your own handler and call
+//! [`UploadEndpoint::handle_with`] after the checks. The same applies to
+//! `presign_endpoint` and `download_endpoint`; for expiring download links see
+//! `download_endpoint::handler_signed`.
 
 use axum::{
     extract::{Multipart, Request},
@@ -16,11 +44,14 @@ use axum::{
 };
 use serde_json::json;
 
+use super::{Authorizer, RequestHead};
 use crate::{Action, Context, Error, Shrine, Upload, UploadOpts};
 
 /// Endpoint settings.
 #[derive(Debug, Clone)]
 pub struct UploadEndpoint {
+    /// Optional hook run first; see [`Authorizer`].
+    pub authorizer: Option<Authorizer>,
     /// Storage key to upload to; defaults to the cache.
     pub storage: Option<String>,
     /// Name of the multipart field (default `"file"`).
@@ -34,6 +65,7 @@ pub struct UploadEndpoint {
 impl Default for UploadEndpoint {
     fn default() -> Self {
         Self {
+            authorizer: None,
             storage: None,
             field: "file".into(),
             max_size: None,
@@ -43,6 +75,13 @@ impl Default for UploadEndpoint {
 }
 
 impl UploadEndpoint {
+    /// Run `authorizer` before every upload (see [`Authorizer`]).
+    #[must_use]
+    pub fn authorize(mut self, authorizer: Authorizer) -> Self {
+        self.authorizer = Some(authorizer);
+        self
+    }
+
     /// Handle a multipart request.
     ///
     /// # Errors
@@ -50,7 +89,22 @@ impl UploadEndpoint {
     pub async fn handle(
         &self,
         shrine: &Shrine,
+        multipart: Multipart,
+    ) -> Result<serde_json::Value, HttpError> {
+        self.handle_with(shrine, multipart, Context::default())
+            .await
+    }
+
+    /// Like [`handle`](Self::handle), uploading with `context` (what an
+    /// [`Authorizer`] returned, for custom handlers).
+    ///
+    /// # Errors
+    /// [`HttpError`] with the right status code.
+    pub async fn handle_with(
+        &self,
+        shrine: &Shrine,
         mut multipart: Multipart,
+        context: Context,
     ) -> Result<serde_json::Value, HttpError> {
         let mut found = None;
         while let Some(field) = multipart
@@ -104,7 +158,7 @@ impl UploadEndpoint {
         let opts = UploadOpts {
             context: Context {
                 action: Some(Action::Cache),
-                ..Context::default()
+                ..context
             },
             ..UploadOpts::default()
         };
@@ -121,11 +175,21 @@ pub struct HttpError {
 }
 
 impl HttpError {
-    pub(crate) fn new(status: StatusCode, message: impl Into<String>) -> Self {
+    pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
         Self {
             status,
             message: message.into(),
         }
+    }
+
+    /// `401`
+    pub fn unauthorized(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, message)
+    }
+
+    /// `403`
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, message)
     }
 }
 
@@ -156,10 +220,20 @@ where
         let shrine = shrine.clone();
         let endpoint = endpoint.clone();
         async move {
+            let (parts, body) = request.into_parts();
+            let context = match &endpoint.authorizer {
+                Some(authorizer) => {
+                    authorizer
+                        .authorize(RequestHead::from_parts(&parts))
+                        .await?
+                }
+                None => Context::default(),
+            };
+            let request = Request::from_parts(parts, body);
             let multipart = Multipart::from_request(request, &())
                 .await
                 .map_err(|e| HttpError::new(StatusCode::BAD_REQUEST, e.body_text()))?;
-            let data = endpoint.handle(&shrine, multipart).await?;
+            let data = endpoint.handle_with(&shrine, multipart, context).await?;
             Ok::<_, HttpError>(Json(data))
         }
     })

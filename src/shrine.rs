@@ -190,7 +190,7 @@ impl Shrine {
         ))
     }
 
-    fn build_metadata(
+    pub(crate) fn build_metadata(
         &self,
         upload: &Upload,
         source: Option<&UploadedFile>,

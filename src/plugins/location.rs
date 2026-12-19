@@ -5,6 +5,7 @@ use crate::{shrine::new_uid, ShrineBuilder};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DefaultLocation {
     infer_extension: bool,
+    per_user: bool,
 }
 
 impl DefaultLocation {
@@ -14,6 +15,30 @@ impl DefaultLocation {
     pub fn infer_extension(mut self, enabled: bool) -> Self {
         self.infer_extension = enabled;
         self
+    }
+
+    /// Prefix locations with `users/<id>/` when the context carries a user
+    /// (see `Context::user` and the endpoint `authorize` hook).
+    #[must_use]
+    pub fn per_user(mut self, enabled: bool) -> Self {
+        self.per_user = enabled;
+        self
+    }
+
+    fn user_prefix(&self, request: &LocationRequest<'_>) -> Option<String> {
+        let user = request.context.user.as_deref().filter(|_| self.per_user)?;
+        // user ids come from the host app, but keep them a single safe segment
+        let safe: String = user
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        Some(format!("users/{safe}"))
     }
 
     fn basename(&self, request: &LocationRequest<'_>) -> String {
@@ -47,7 +72,10 @@ impl DefaultLocation {
 
 impl LocationGenerator for DefaultLocation {
     fn generate(&self, request: &LocationRequest<'_>) -> String {
-        self.basename(request)
+        match self.user_prefix(request) {
+            Some(prefix) => format!("{prefix}/{}", self.basename(request)),
+            None => self.basename(request),
+        }
     }
 }
 
@@ -76,11 +104,19 @@ impl PrettyLocation {
         self.base = self.base.infer_extension(enabled);
         self
     }
+
+    /// See [`DefaultLocation::per_user`].
+    #[must_use]
+    pub fn per_user(mut self, enabled: bool) -> Self {
+        self.base = self.base.per_user(enabled);
+        self
+    }
 }
 
 impl LocationGenerator for PrettyLocation {
     fn generate(&self, request: &LocationRequest<'_>) -> String {
         let mut parts: Vec<String> = Vec::new();
+        parts.extend(self.base.user_prefix(request));
         if let Some(record) = &request.context.record {
             parts.push(record.class.to_lowercase().replace("::", "/"));
             if let Some(id) = &record.id {

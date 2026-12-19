@@ -31,6 +31,9 @@ pub struct Context {
     pub action: Option<Action>,
     /// Name of the derivative being uploaded.
     pub derivative: Option<String>,
+    /// Who is uploading (set by an endpoint `authorize` hook); used by
+    /// locations configured with `per_user(true)`.
+    pub user: Option<String>,
     /// Free-form values for custom plugins.
     pub extra: Map<String, Value>,
 }
@@ -47,6 +50,12 @@ impl Context {
             class: class.into(),
             id,
         });
+        self
+    }
+
+    #[must_use]
+    pub fn user(mut self, user: impl Into<String>) -> Self {
+        self.user = Some(user.into());
         self
     }
 

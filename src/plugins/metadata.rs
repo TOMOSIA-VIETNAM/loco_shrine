@@ -20,8 +20,16 @@ impl DetermineMimeType {
             return Some(kind.mime_type().to_owned());
         }
         if std::str::from_utf8(&data[..data.len().min(8192)]).is_ok() && !data.is_empty() {
-            // plain text: refine with the extension (csv, json, html...)
-            let guess = filename.and_then(|f| mime_guess::from_path(f).first());
+            // Plain text: the extension may refine it (csv, json, html...), but
+            // never into a binary type such as image/png.
+            let guess = filename
+                .and_then(|f| mime_guess::from_path(f).first())
+                .filter(|m| {
+                    m.type_() == mime_guess::mime::TEXT
+                        || matches!(m.subtype().as_str(), "json" | "xml" | "javascript")
+                        || m.suffix()
+                            .is_some_and(|s| matches!(s.as_str(), "json" | "xml"))
+                });
             return Some(
                 guess.map_or_else(|| "text/plain".to_owned(), |m| m.essence_str().to_owned()),
             );

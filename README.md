@@ -1,9 +1,11 @@
 # loco_shrine
 
+**English** · [Tiếng Việt](README.vi.md) · [日本語](README.ja.md)
+
 File attachments for [Loco](https://loco.rs), a Rust port of Ruby's [Shrine](https://shrinerb.com).
 
 ```toml
-loco_shrine = { path = "../loco_shrine", features = ["image"] }
+loco_shrine = { version = "0.1", features = ["image"] }
 ```
 
 Features: `image` (resize helpers), `object_store` (S3/GCS/Azure/... storage), `s3` (adds presigned URLs), `remote_url`.
@@ -61,8 +63,43 @@ active.image_data = Set(attacher.data()); active.update(db).await?;
 attacher.create_derivatives("thumbnails").await?;   // typically in a worker
 ```
 
-A complete working app lives in `../todo_app` (`src/models/todos.rs`, `src/controllers/todos.rs`,
-`src/workers/derivatives.rs`, `assets/index.html`): `cd ../todo_app && cargo loco start`, open <http://localhost:5150>.
+A complete demo app (todos with an image, Uppy, S3/RustFS, JWT-protected uploads, signed URLs) lives in the
+`todo_app` example of the project repository.
+
+## Authentication & signed URLs
+
+Same model as Shrine: the endpoints (`upload_endpoint`, `presign_endpoint`, `download_endpoint`) do **no**
+authentication themselves, the host framework does. Shrine gets there by mounting its Rack apps behind the
+app's own auth (`authenticate :user { mount ... }`) and by `upload_context` to shape the upload. In Loco:
+
+1. **Framework middleware.** The handlers are plain axum handlers: put them in a `Routes` and call
+   `.layer(from_fn_with_state(ctx, require_jwt))`, with a middleware that uses a Loco extractor such as
+   `auth::JWT` / `auth::JWTWithUser<users::Model>`.
+2. **`Authorizer` hook** (Shrine's `upload_context`). An async closure receiving the `RequestHead`
+   (method, URI, headers); it can reject (`HttpError::unauthorized` / `forbidden`) and returns the upload
+   `Context` (e.g. `Context::new().user(pid)`). Use it with `UploadEndpoint::authorize(..)`,
+   `presign_endpoint::handler_with(..)`, or in your own handler via `UploadEndpoint::handle_with`.
+3. **Per-user locations.** `PrettyLocation::new().per_user(true)` (or `DefaultLocation`) stores cache files
+   under `users/<id>/...` when the context has a user.
+4. **`ShrineRoutes`** mounts everything at once, like mounting the Rack apps in `routes.rb`:
+
+```rust
+ShrineRoutes::new(shrine)
+    .prefix("/files")                       // POST /files/upload, GET /files/presign, GET /files/{storage}/{*id}
+    .upload(UploadEndpoint { max_size: Some(5 << 20), ..Default::default() })
+    .presign()
+    .download(["cache", "store"])
+    .signer_opt(signer)                     // optional: signed download URLs
+    .authorize(Authorizer::new(|head| async move { /* check the JWT */ Ok(Context::new().user("42")) }))
+    .routes()                               // -> loco Routes, add .layer(..) for a global guard
+```
+
+For downloads, `<img src>` can't send a JWT, so hand out expiring links: `UrlSigner` (HMAC-SHA256 over
+`<storage>/<id>` + `expires_at`, constant-time verification) with `download_endpoint::signed_url` and
+`download_endpoint::handler_signed` (403 for missing, forged or expired signatures). This is the port of
+`derivation_endpoint`'s `secret_key` / `expires_in`. With S3, `Storage::url` already returns presigned URLs.
+
+The `todo_app` example wires it up with `settings.shrine.require_auth` and `settings.shrine.url_secret`.
 
 ## Notes / differences from Shrine
 
@@ -77,3 +114,7 @@ A complete working app lives in `../todo_app` (`src/models/todos.rs`, `src/contr
 ## Tests
 
 `cargo test --features "image s3 remote_url"`
+
+## License
+
+MIT

@@ -4,14 +4,17 @@
 //! Mount [`handler`] at `/<prefix>/{storage}/{*id}` and build links with
 //! [`url`].
 
+use std::{collections::HashMap, time::Duration};
+
 use axum::{
     body::Body,
-    extract::Path,
+    extract::{Path, Query},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, MethodRouter},
 };
 
+use super::UrlSigner;
 use crate::{Error, Shrine, UploadedFile};
 
 /// Link to the endpoint for `file`, `prefix` being where it is mounted
@@ -23,6 +26,49 @@ pub fn url(prefix: &str, file: &UploadedFile) -> String {
         prefix.trim_end_matches('/'),
         file.storage_key(),
         file.id()
+    )
+}
+
+/// Like [`url`] with an HMAC signature (and expiry) appended, to be served by
+/// [`handler_signed`]. `expires_in: None` uses the signer's default.
+#[must_use]
+pub fn signed_url(
+    prefix: &str,
+    file: &UploadedFile,
+    signer: &UrlSigner,
+    expires_in: Option<Duration>,
+) -> String {
+    let resource = format!("{}/{}", file.storage_key(), file.id());
+    format!(
+        "{}?{}",
+        url(prefix, file),
+        signer.sign(&resource, expires_in)
+    )
+}
+
+/// Like [`handler`], but only serves requests carrying a valid, unexpired
+/// signature made by [`signed_url`]; anything else gets `403`.
+pub fn handler_signed<S>(
+    shrine: Shrine,
+    allowed_storages: Vec<String>,
+    signer: UrlSigner,
+) -> MethodRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    get(
+        move |Path((storage, id)): Path<(String, String)>,
+              Query(params): Query<HashMap<String, String>>| {
+            let shrine = shrine.clone();
+            let allowed = allowed_storages.clone();
+            let signer = signer.clone();
+            async move {
+                if let Err(e) = signer.verify(&format!("{storage}/{id}"), &params) {
+                    return (StatusCode::FORBIDDEN, e.to_string()).into_response();
+                }
+                serve(&shrine, &allowed, &storage, &id).await
+            }
+        },
     )
 }
 
