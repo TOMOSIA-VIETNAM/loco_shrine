@@ -1,0 +1,53 @@
+[workspace]
+
+[package]
+name = "loco_shrine"
+version = "0.1.0"
+edition = "2021"
+description = "File attachment toolkit for the Loco framework, a Rust port of Ruby's Shrine"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Resize helpers for derivatives (thumbnails) based on the `image` crate.
+image = ["dep:image"]
+# Download files from a URL (`remote_url` plugin).
+remote_url = ["dep:reqwest"]
+# Storage backed by the `object_store` crate (S3, GCS, Azure, local, memory).
+object_store = ["dep:object_store", "dep:futures-util"]
+# S3 storage with presigned URLs (implies `object_store`).
+s3 = ["object_store", "object_store/aws"]
+
+[dependencies]
+loco-rs = { version = "1.4", default-features = false }
+axum = { version = "0.8", features = ["multipart"] }
+async-trait = "0.1"
+bytes = "1"
+futures-util = { version = "0.3", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "rt", "macros", "sync", "time"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+mime_guess = "2"
+infer = "0.19"
+imagesize = "0.14"
+sha2 = "0.10"
+md-5 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+percent-encoding = "2"
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+reqwest = { version = "0.12", optional = true, default-features = false, features = ["rustls-tls"] }
+object_store = { version = "0.12", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+imagesize = "0.14"
+bytes = "1"
