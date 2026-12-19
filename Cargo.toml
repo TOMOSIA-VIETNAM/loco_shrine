@@ -2,7 +2,7 @@
 
 [package]
 name = "loco_shrine"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "File attachment toolkit for the Loco framework, a Rust port of Ruby's Shrine"
 license = "MIT"
