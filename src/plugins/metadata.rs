@@ -93,7 +93,8 @@ impl SignatureAlgorithm {
 
     fn digest(self, data: &[u8]) -> Vec<u8> {
         match self {
-            Self::Md5 => Md5::digest(data).to_vec(),
+            // md-5 0.11 uses digest 0.11, sha2 0.10 digest 0.10: name the trait explicitly
+            Self::Md5 => <Md5 as md5::Digest>::digest(data).to_vec(),
             Self::Sha256 => Sha256::digest(data).to_vec(),
             Self::Sha512 => Sha512::digest(data).to_vec(),
         }
