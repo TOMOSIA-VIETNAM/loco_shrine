@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use axum::http::Method;
 use bytes::Bytes;
 use futures_util::TryStreamExt;
-use object_store::{path::Path, signer::Signer, ObjectStore, PutPayload};
+use object_store::{path::Path, signer::Signer, ObjectStore, ObjectStoreExt, PutPayload};
 use serde_json::Map;
 
 use super::{Presign, PresignOptions, Storage, UploadOptions, UrlOptions};
