@@ -10,11 +10,33 @@
 
 [Loco](https://loco.rs) 向けのファイル添付ライブラリです。Ruby の [Shrine](https://shrinerb.com) を Rust に移植しました。
 
+## インストール
+
+[Loco](https://loco.rs) アプリ（`loco-rs` 1.4 以上）が必要です。アプリのディレクトリで次を実行します。
+
+```sh
+cargo add loco_shrine --features image
+```
+
+または `Cargo.toml` に直接追加します。
+
 ```toml
+[dependencies]
 loco_shrine = { version = "0.1", features = ["image"] }
 ```
 
-フィーチャー: `image`（リサイズ・サムネイル）、`object_store`（S3/GCS/Azure などのストレージ）、`s3`（署名付き URL を追加）、`remote_url`。
+フィーチャー（デフォルトはすべて無効。必要なものだけ有効化してください）:
+
+| フィーチャー | 追加される機能 |
+|---|---|
+| `image` | derivative（サムネイル）用のリサイズヘルパー |
+| `object_store` | `object_store` クレート経由の S3/GCS/Azure などのストレージ |
+| `s3` | `object_store` + S3 の署名付き URL |
+| `remote_url` | URL からのファイル取得（`remote_url` プラグイン） |
+
+例: サムネイルを S3 に保存するアプリでは `features = ["image", "s3"]` を指定します。
+
+その後アプリに組み込みます。下の[使い方](#使い方)を参照してください。
 
 ## 概念（Shrine と同じ）
 
