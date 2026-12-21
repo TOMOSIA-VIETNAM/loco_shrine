@@ -10,11 +10,33 @@
 
 File attachments for [Loco](https://loco.rs), a Rust port of Ruby's [Shrine](https://shrinerb.com).
 
+## Installation
+
+Requires a [Loco](https://loco.rs) app (`loco-rs` 1.4+). In your app's directory:
+
+```sh
+cargo add loco_shrine --features image
+```
+
+or add it to `Cargo.toml` by hand:
+
 ```toml
+[dependencies]
 loco_shrine = { version = "0.1", features = ["image"] }
 ```
 
-Features: `image` (resize helpers), `object_store` (S3/GCS/Azure/... storage), `s3` (adds presigned URLs), `remote_url`.
+Features (all off by default, enable only what you need):
+
+| Feature | Adds |
+|---|---|
+| `image` | resize helpers for derivatives (thumbnails) |
+| `object_store` | S3/GCS/Azure/... storage via the `object_store` crate |
+| `s3` | `object_store` + S3 presigned URLs |
+| `remote_url` | download files from a URL (`remote_url` plugin) |
+
+For example, an app with thumbnails stored on S3: `features = ["image", "s3"]`.
+
+Then wire it into the app: see [Usage](#usage) below.
 
 ## Concepts (same as Shrine)
 

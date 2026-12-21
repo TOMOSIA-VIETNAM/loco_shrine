@@ -10,11 +10,33 @@
 
 Quản lý file đính kèm cho [Loco](https://loco.rs), bản port Rust của [Shrine](https://shrinerb.com) (Ruby).
 
+## Cài đặt
+
+Cần một app [Loco](https://loco.rs) (`loco-rs` 1.4+). Trong thư mục app, chạy:
+
+```sh
+cargo add loco_shrine --features image
+```
+
+hoặc thêm thủ công vào `Cargo.toml`:
+
 ```toml
+[dependencies]
 loco_shrine = { version = "0.1", features = ["image"] }
 ```
 
-Feature: `image` (resize, thumbnail), `object_store` (storage S3/GCS/Azure/...), `s3` (thêm presigned URL), `remote_url`.
+Feature (mặc định đều tắt, chỉ bật cái cần dùng):
+
+| Feature | Bổ sung |
+|---|---|
+| `image` | helper resize cho derivative (thumbnail) |
+| `object_store` | storage S3/GCS/Azure/... qua crate `object_store` |
+| `s3` | `object_store` + presigned URL của S3 |
+| `remote_url` | tải file từ URL (plugin `remote_url`) |
+
+Ví dụ app dùng thumbnail và lưu trên S3: `features = ["image", "s3"]`.
+
+Sau đó tích hợp vào app: xem [Cách dùng](#cách-dùng) bên dưới.
 
 ## Khái niệm (giống Shrine)
 
