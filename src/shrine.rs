@@ -25,9 +25,9 @@ pub(crate) struct Options {
     pub cache_key: String,
     pub store_key: String,
     pub remove_invalid: bool,
+    pub restore_cached_data: bool,
     pub keep_destroyed: bool,
     pub keep_replaced: bool,
-    pub delete_promoted: bool,
     pub default_url: Option<Arc<DefaultUrl>>,
     pub url_options: HashMap<String, UrlOptions>,
     pub mirrors: HashMap<String, Vec<String>>,
@@ -315,9 +315,9 @@ impl Default for ShrineBuilder {
                 cache_key: "cache".into(),
                 store_key: "store".into(),
                 remove_invalid: false,
+                restore_cached_data: false,
                 keep_destroyed: false,
                 keep_replaced: false,
-                delete_promoted: false,
                 default_url: None,
                 url_options: HashMap::new(),
                 mirrors: HashMap::new(),
@@ -421,6 +421,15 @@ impl ShrineBuilder {
         self
     }
 
+    /// Re-extract the metadata of a cached file assigned from data, before
+    /// validating it (`restore_cached_data` plugin). Enable it whenever
+    /// clients submit file JSON; it reads the file from the cache.
+    #[must_use]
+    pub fn restore_cached_data(mut self, enabled: bool) -> Self {
+        self.options.restore_cached_data = enabled;
+        self
+    }
+
     /// Delete invalid files and revert to the previous one (`remove_invalid`).
     #[must_use]
     pub fn remove_invalid(mut self, enabled: bool) -> Self {
@@ -433,13 +442,6 @@ impl ShrineBuilder {
     pub fn keep_files(mut self, destroyed: bool, replaced: bool) -> Self {
         self.options.keep_destroyed = destroyed;
         self.options.keep_replaced = replaced;
-        self
-    }
-
-    /// Delete the cached file once it has been promoted (`delete_promoted`).
-    #[must_use]
-    pub fn delete_promoted(mut self, enabled: bool) -> Self {
-        self.options.delete_promoted = enabled;
         self
     }
 

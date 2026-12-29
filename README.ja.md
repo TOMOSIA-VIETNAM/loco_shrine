@@ -22,7 +22,7 @@ cargo add loco_shrine --features image
 
 ```toml
 [dependencies]
-loco_shrine = { version = "0.1", features = ["image"] }
+loco_shrine = { version = "0.2", features = ["image"] }
 ```
 
 フィーチャー（デフォルトはすべて無効。必要なものだけ有効化してください）:
@@ -51,14 +51,14 @@ loco_shrine = { version = "0.1", features = ["image"] }
 プラグインの対応表は [`plugins`](src/plugins/mod.rs) にあります: `determine_mime_type`, `store_dimensions`,
 `signature`, `add_metadata`, `pretty_location`, `infer_extension`, `validation_helpers`, `derivatives`,
 `data_uri`, `remote_url`, `upload_endpoint`, `presign_endpoint`, `download_endpoint`, `backgrounding`,
-`atomic_helpers`, `keep_files`, `delete_promoted`, `remove_invalid`, `default_url`, `url_options`,
-`mirroring`, `type_predicates`, `refresh_metadata`, `cached_attachment_data`, `remove_attachment`,
+`atomic_helpers`, `keep_files`, `remove_invalid`, `default_url`, `url_options`,
+`mirroring`, `type_predicates`, `refresh_metadata`, `restore_cached_data`, `cached_attachment_data`, `remove_attachment`,
 `instrumentation`（`tracing`、target は `shrine`）。
 
 Ruby 固有、または Loco/SeaORM で代替できるため移植していないもの: `activerecord`/`sequel`/`entity`/`model`
 （`Attacher::from_data` + JSON カラムを使用）、`column`、`module_include`、`rack_file`、`rack_response`、
 `form_assign`、`included`、`dynamic_storage`、`fallback_storage`、`multi_cache`、`versions`、`tempfile`、
-`restore_cached_data`、`upload_options`、`delete_raw`、`metadata_attributes`。
+`delete_promoted`（Shrine 3 で廃止）、`upload_options`、`delete_raw`、`metadata_attributes`。
 
 ## 使い方
 
@@ -134,7 +134,10 @@ ShrineRoutes::new(shrine)
 
 * ファイルはメモリ上にバッファされ（`bytes::Bytes`）、ストリーミングはしません。`upload_endpoint` の
   `max_size` と `Validation::max_size` を使ってください。
-* `DetermineMimeType` はマジックバイト（`infer`）で判定し、拡張子にフォールバックします。Shrine は `file(1)` を使います。
+* presign 経由のアップロードには `UploadEndpoint::allowed_extensions` が適用されません（Shrine と同じ）。
+  cache ストレージをアプリと同じオリジンで配信する場合は、presign や配信の対象を制限してください。制限しないと HTML/SVG が実行される恐れがあります。
+* `DetermineMimeType` はマジックバイト（`infer`）で判定し、不明なバイナリは `application/octet-stream` になります。
+  Shrine は `file(1)` を使います。
 * cache のファイルは自動では期限切れになりません。スケジュールタスク（`Storage::clear`、または S3 のライフサイクルルール）で
   cache ストレージを掃除してください。
 * `Attacher::atomic_promote` は compare-and-set です。`persist(expected, new)` クロージャでは
