@@ -74,6 +74,9 @@ pub struct Attacher {
     derivatives: BTreeMap<String, UploadedFile>,
     context: Context,
     previous: Option<Snapshot>,
+    /// Files this attacher uploaded itself: the only ones `remove_invalid`
+    /// may delete.
+    uploaded: Vec<UploadedFile>,
     errors: Vec<String>,
 }
 
@@ -99,6 +102,7 @@ impl Attacher {
             derivatives: BTreeMap::new(),
             context: Context::default(),
             previous: None,
+            uploaded: Vec::new(),
             errors: Vec::new(),
         }
     }
@@ -258,7 +262,7 @@ impl Attacher {
     }
 
     async fn attach_cached_json(&mut self, value: &Value) -> Result<()> {
-        let file = self.shrine.uploaded_file(value)?;
+        let mut file = self.shrine.uploaded_file(value)?;
         if self.file.as_ref() == Some(&file) {
             return Ok(()); // same file as the current one
         }
@@ -267,6 +271,9 @@ impl Attacher {
                 "expected cached file, got file on storage {:?}",
                 file.storage_key()
             )));
+        }
+        if self.shrine.inner.options.restore_cached_data {
+            file = self.with_extracted_metadata(&file).await?;
         }
         self.change(Some(file));
         self.validate().await
@@ -298,6 +305,7 @@ impl Attacher {
         action: Option<Action>,
     ) -> Result<()> {
         let file = self.upload(input, storage, action, None).await?;
+        self.uploaded.push(file.clone());
         self.change(Some(file));
         self.validate().await
     }
@@ -345,8 +353,9 @@ impl Attacher {
 
     /// Validate the newly attached file. Returns `Ok(())` even if invalid,
     /// check [`Attacher::errors`] / [`Attacher::ensure_valid`]. With
-    /// `remove_invalid` the invalid file is deleted and the previous one
-    /// restored.
+    /// `remove_invalid` the previous file is restored, and the invalid one is
+    /// deleted if this attacher uploaded it. A cached file assigned from data
+    /// could belong to someone else, so it is only deassigned.
     ///
     /// # Errors
     /// Only storage failures while removing an invalid file.
@@ -361,8 +370,10 @@ impl Attacher {
         for validator in &self.shrine.inner.validators {
             self.errors.extend(validator.validate(&file));
         }
-        if !self.errors.is_empty() && self.shrine.inner.options.remove_invalid && self.cached() {
-            file.delete().await?;
+        if !self.errors.is_empty() && self.shrine.inner.options.remove_invalid {
+            if self.uploaded.contains(&file) {
+                file.delete().await?;
+            }
             let errors = std::mem::take(&mut self.errors);
             if let Some(previous) = self.previous.take() {
                 self.file = previous.file;
@@ -441,11 +452,7 @@ impl Attacher {
     /// # Errors
     /// [`Error::NotAttached`] / storage failures.
     pub async fn promote(&mut self) -> Result<()> {
-        let cached = self.file_or_err()?.clone();
         self.upload_promoted().await?;
-        if self.shrine.inner.options.delete_promoted {
-            cached.delete().await?;
-        }
         Ok(())
     }
 
@@ -482,9 +489,6 @@ impl Attacher {
         self.upload_promoted().await?;
         let new_data = self.data();
         if persist(expected, new_data).await? {
-            if self.shrine.inner.options.delete_promoted {
-                cached.delete().await?;
-            }
             Ok(true)
         } else {
             if let Some(promoted) = self.file.take() {
@@ -525,6 +529,12 @@ impl Attacher {
     /// On storage failures.
     pub async fn refresh_metadata(&mut self) -> Result<()> {
         let file = self.file_or_err()?.clone();
+        self.file = Some(self.with_extracted_metadata(&file).await?);
+        Ok(())
+    }
+
+    /// `file` with its metadata extracted again from the stored content.
+    async fn with_extracted_metadata(&self, file: &UploadedFile) -> Result<UploadedFile> {
         let upload = Upload {
             data: file.open().await?,
             filename: file.original_filename().map(str::to_owned),
@@ -535,14 +545,13 @@ impl Attacher {
             context: self.context.clone(),
             ..UploadOpts::default()
         };
-        let metadata = self.shrine.build_metadata(&upload, Some(&file), &opts)?;
-        self.file = Some(UploadedFile::new(
+        let metadata = self.shrine.build_metadata(&upload, Some(file), &opts)?;
+        Ok(UploadedFile::new(
             self.shrine.clone(),
             file.id().to_owned(),
             file.storage_key().to_owned(),
             metadata,
-        ));
-        Ok(())
+        ))
     }
 
     // ---- urls --------------------------------------------------------------
@@ -615,7 +624,7 @@ impl Attacher {
 
     /// Run the processor registered with `ShrineBuilder::derivatives` and
     /// upload its results to the store. Existing derivatives with the same
-    /// names are replaced (and deleted).
+    /// names are replaced, see [`Attacher::add_derivatives`].
     ///
     /// # Errors
     /// [`Error::NotAttached`], unknown processor, or processing/storage failures.
@@ -632,6 +641,10 @@ impl Attacher {
 
     /// Upload `derivatives` (name -> content) to the store.
     ///
+    /// A replaced derivative is **not** deleted, so the saved record stays
+    /// valid if persisting fails. Keep a clone of the old one and call
+    /// [`UploadedFile::delete`] after the record was saved.
+    ///
     /// # Errors
     /// On upload failure.
     pub async fn add_derivatives(&mut self, derivatives: BTreeMap<String, Upload>) -> Result<()> {
@@ -640,9 +653,7 @@ impl Attacher {
             let uploaded = self
                 .upload(upload, &store, Some(Action::Derivatives), Some(&name))
                 .await?;
-            if let Some(old) = self.derivatives.insert(name, uploaded) {
-                old.delete().await?;
-            }
+            self.derivatives.insert(name, uploaded);
         }
         Ok(())
     }

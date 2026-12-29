@@ -7,8 +7,9 @@ use crate::{Metadata, Result, ShrineBuilder, Upload};
 
 /// Detects the real MIME type from the file's magic bytes (`determine_mime_type`).
 ///
-/// Order: magic bytes, then the extension of the filename, then the
-/// `Content-Type` sent by the client. Never trust the last one for security.
+/// Magic bytes first, then a plain text check (where the filename may refine
+/// the text type); other content is `application/octet-stream`, like Shrine's
+/// `file` analyzer. The client's `Content-Type` is always replaced.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DetermineMimeType;
 
@@ -19,7 +20,10 @@ impl DetermineMimeType {
         if let Some(kind) = infer::get(data) {
             return Some(kind.mime_type().to_owned());
         }
-        if std::str::from_utf8(&data[..data.len().min(8192)]).is_ok() && !data.is_empty() {
+        if data.is_empty() {
+            return None;
+        }
+        if std::str::from_utf8(&data[..data.len().min(8192)]).is_ok() {
             // Plain text: the extension may refine it (csv, json, html...), but
             // never into a binary type such as image/png.
             let guess = filename
@@ -34,17 +38,14 @@ impl DetermineMimeType {
                 guess.map_or_else(|| "text/plain".to_owned(), |m| m.essence_str().to_owned()),
             );
         }
-        filename
-            .and_then(|f| mime_guess::from_path(f).first())
-            .map(|m| m.essence_str().to_owned())
+        Some("application/octet-stream".to_owned())
     }
 }
 
 impl MetadataExtractor for DetermineMimeType {
     fn extract(&self, upload: &Upload, metadata: &mut Metadata) -> Result<()> {
-        if let Some(mime) = Self::detect(&upload.data, upload.filename.as_deref()) {
-            metadata.insert("mime_type".into(), mime.into());
-        }
+        let mime = Self::detect(&upload.data, upload.filename.as_deref());
+        metadata.insert("mime_type".into(), mime.into());
         Ok(())
     }
 }

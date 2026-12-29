@@ -22,7 +22,7 @@ or add it to `Cargo.toml` by hand:
 
 ```toml
 [dependencies]
-loco_shrine = { version = "0.1", features = ["image"] }
+loco_shrine = { version = "0.2", features = ["image"] }
 ```
 
 Features (all off by default, enable only what you need):
@@ -51,14 +51,14 @@ Then wire it into the app: see [Usage](#usage) below.
 Plugin mapping is documented in [`plugins`](src/plugins/mod.rs): `determine_mime_type`, `store_dimensions`,
 `signature`, `add_metadata`, `pretty_location`, `infer_extension`, `validation_helpers`, `derivatives`,
 `data_uri`, `remote_url`, `upload_endpoint`, `presign_endpoint`, `download_endpoint`, `backgrounding`,
-`atomic_helpers`, `keep_files`, `delete_promoted`, `remove_invalid`, `default_url`, `url_options`,
-`mirroring`, `type_predicates`, `refresh_metadata`, `cached_attachment_data`, `remove_attachment`,
+`atomic_helpers`, `keep_files`, `remove_invalid`, `default_url`, `url_options`,
+`mirroring`, `type_predicates`, `refresh_metadata`, `restore_cached_data`, `cached_attachment_data`, `remove_attachment`,
 `instrumentation` (`tracing`, target `shrine`).
 
 Not ported because Ruby-specific or covered by Loco/SeaORM: `activerecord`/`sequel`/`entity`/`model`
 (use `Attacher::from_data` + a JSON column), `column`, `module_include`, `rack_file`, `rack_response`,
 `form_assign`, `included`, `dynamic_storage`, `fallback_storage`, `multi_cache`, `versions`, `tempfile`,
-`restore_cached_data`, `upload_options`, `delete_raw`, `metadata_attributes`.
+`delete_promoted` (removed from Shrine 3), `upload_options`, `delete_raw`, `metadata_attributes`.
 
 ## Usage
 
@@ -133,7 +133,10 @@ The `todo_app` example wires it up with `settings.shrine.require_auth` and `sett
 
 * Files are buffered in memory (`bytes::Bytes`), no streaming; use `upload_endpoint`'s `max_size`
   and `Validation::max_size`.
-* `DetermineMimeType` uses magic bytes (`infer`), then falls back to the extension. Shrine uses `file(1)`.
+* Presigned uploads bypass `UploadEndpoint::allowed_extensions` (as in Shrine). If downloads serve the
+  cache storage from your app's origin, restrict what can be presigned or served, or HTML/SVG can run there.
+* `DetermineMimeType` uses magic bytes (`infer`); unknown binary content is `application/octet-stream`.
+  Shrine uses `file(1)`.
 * Cached files are not auto-expired; clean the cache storage with a scheduled task
   (`Storage::clear`, or lifecycle rules on S3).
 * `Attacher::atomic_promote` is compare-and-set: your `persist(expected, new)` closure must do a
