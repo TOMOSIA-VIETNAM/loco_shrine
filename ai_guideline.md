@@ -1,7 +1,7 @@
 # loco_shrine: AI Implementation Guide
 
 Audience: AI agents implementing file attachments in a Loco app with `loco_shrine`.
-Based on version `0.1.1` (`loco-rs` 1.4+). If this document and the source disagree, **the source wins**.
+Based on version `0.2.0` (`loco-rs` 1.4+). If this document and the source disagree, **the source wins**.
 
 ## 0. Mandatory rules (read first)
 
@@ -9,7 +9,7 @@ Based on version `0.1.1` (`loco-rs` 1.4+). If this document and the source disag
 2. `assign()` returns `Ok` even when validation fails. Always call `ensure_valid()?` right after it.
 3. The order is `assign` → `ensure_valid` → **save to DB** → `finalize` → **save to DB**.
 4. Never call `assign` / `remove` twice before `finalize()` (see §8.1).
-5. Cached JSON coming from the client (direct upload) must go through `refresh_metadata()` → `validate()` → `ensure_valid()` before use.
+5. If clients send cached file JSON (direct upload, hidden field), enable `.restore_cached_data(true)` and check ownership **before** `assign` (see §8.2, §8.3).
 6. Endpoints have no built-in authentication. You must add it.
 7. Do not write Rails / Ruby Shrine APIs as-is (see §9).
 
@@ -17,7 +17,7 @@ Based on version `0.1.1` (`loco-rs` 1.4+). If this document and the source disag
 
 ```toml
 [dependencies]
-loco_shrine = { version = "0.1", features = ["image"] }
+loco_shrine = { version = "0.2", features = ["image"] }
 ```
 
 | Feature | Adds |
@@ -48,6 +48,7 @@ All features are off by default.
  "derivatives":{"small":{"id":"...","storage":"store","metadata":{}}}}
 ```
 
+- `finalize()` keeps the cached file. Expire the `cache` storage yourself (§8.7).
 - Files are fully buffered in memory (no streaming), so a size limit is mandatory.
 
 ## 3. Setup
@@ -60,7 +61,7 @@ pub fn build() -> loco_shrine::Result<Shrine> {
     Shrine::builder()
         .storage("cache", FileSystem::new("uploads/cache")?)
         .storage("store", FileSystem::new("uploads/store")?)
-        .plugin(DetermineMimeType)      // detects MIME from content (register first)
+        .plugin(DetermineMimeType)      // MIME from magic bytes / text check (register first)
         .plugin(StoreDimensions)
         .plugin(PrettyLocation::new().infer_extension(true))
         .plugin(
@@ -70,6 +71,7 @@ pub fn build() -> loco_shrine::Result<Shrine> {
                 .allowed_extensions(["png", "jpg", "jpeg"]),
         )
         .remove_invalid(true)
+        .restore_cached_data(true)  // never trust metadata sent by clients
         .build()
 }
 ```
@@ -99,7 +101,7 @@ attacher.ensure_valid()?;
 active.image_data = Set(attacher.data());
 let model = active.update(db).await?;
 
-// 2) delete the old file + promote cache -> store
+// 2) delete the old stored file + promote cache -> store
 attacher.finalize().await?;
 let mut active: ActiveModel = model.into();
 active.image_data = Set(attacher.data());
@@ -109,7 +111,7 @@ active.update(db).await?;
 | Operation | Method | Notes |
 |---|---|---|
 | Attach | `assign(Upload / &str / String / Value)` | Empty string is ignored. JSON must point to a file on `cache` |
-| Straight to store | `attach(upload)` | `remove_invalid` does not remove it. For trusted server-side data |
+| Straight to store | `attach(upload)` | Validates too; `remove_invalid` deletes an invalid one |
 | Remove | `remove()` → save to DB → `finalize()` | |
 | Delete record | delete row → `destroy_attached()` | Derivatives are deleted too |
 | Redisplay form | `cached_data()` | JSON for a hidden field |
@@ -127,13 +129,15 @@ active.update(db).await?;
 | File location | `.plugin(PrettyLocation::new())` / `.plugin(DefaultLocation::default())` / `.location(closure)` |
 | Validation | `.plugin(Validation::new()...)` / `.validator(\|f: &UploadedFile\| -> Vec<String> { ... })` |
 | Delete invalid files | `.remove_invalid(true)` |
-| Delete cache after promote | `.delete_promoted(true)` |
+| Re-extract metadata of assigned cached files | `.restore_cached_data(true)` |
 | Keep files | `.keep_files(destroyed, replaced)` |
 | Mirroring | `.mirror("store", &["backup"])` |
 | URL defaults | `.default_url(\|ctx\| ...)` / `.url_options("store", UrlOptions { .. })` |
 | Rename storage keys | `.cache("tmp")` / `.store("main")` |
 
 - Metadata extractors run in registration order.
+- `remove_invalid(true)` restores the previous attachment. It deletes the invalid file only if this attacher uploaded it; an assigned cached file is just deassigned.
+- `DetermineMimeType` always replaces the client's content type: unknown binary is `application/octet-stream`, empty data is `null`. Magic bytes identify a header, not a valid file.
 - `Validation` methods: `max_size` `min_size` `allowed_mime_types` `rejected_mime_types` `allowed_extensions` `rejected_extensions` `max_dimensions` `min_dimensions`.
 - Dimension checks need `StoreDimensions`. Files with no readable dimensions **pass**, so also set a MIME allow-list.
 - `PrettyLocation` uses `record` / `name` from `Context`.
@@ -158,12 +162,19 @@ if !attacher.stored() { return Ok(()); }
 let before = attacher.data();
 attacher.create_derivatives("thumbnails").await?;
 // Save attacher.data() only if image_data still equals `before`.
-// If not saved, clean up with remove_derivative(name).
+// If not saved, remove_derivative(name) deletes the new upload;
+// the record still points at the old one.
 ```
 
 - Derivatives have no `filename`, so without `infer_extension(true)` they get no extension. `download_endpoint` derives Content-Type from the extension and would serve `application/octet-stream`.
 - `Validation` is not applied to derivatives.
-- A derivative with an existing name deletes the old file before you save to the DB.
+- Replacing a derivative does **not** delete the old file. Clone it first and delete it after the save succeeds:
+  ```rust
+  let old = attacher.derivative("small").cloned();
+  attacher.create_derivatives("thumbnails").await?;
+  // persist attacher.data(); only when that succeeded:
+  if let Some(old) = old { old.delete().await?; }
+  ```
 
 ### Background promotion
 
@@ -209,24 +220,23 @@ ShrineRoutes::new(shrine)
 - The upload endpoint does **not** run the builder's `Validation` (that happens on `assign`). Always set `max_size` and `allowed_extensions`.
 - Loco's `limit_payload` defaults to 2MB. For bigger files raise `server.middlewares.limit_payload.body_limit`.
 - Serving downloads without restricting extensions lets `.html` / `.svg` render on your app's origin (XSS).
+- `allowed_extensions` does **not** apply to presign. With a presign-capable `cache`, do at least one of: leave `cache` out of `.download(..)`, serve it from another origin, or reject unwanted filenames in your own handler before calling `presign_endpoint::presign`. A signed download URL does not make HTML safe.
 - Build URLs with `download_endpoint::url(prefix, &file)` / `download_endpoint::signed_url(prefix, &file, &signer, expires_in)`.
 - Give `UrlSigner::new(secret)` an `.expires_in(...)`. A signature with no expiry never expires.
 
 ## 8. Pitfalls
 
 1. **Attaching twice orphans the old file.** A second `assign` / `remove` before `finalize()` overwrites the "previous" snapshot, so the original file on `store` is never deleted.
-2. **Direct-upload metadata can be forged.**
+2. **Direct-upload metadata can be forged.** With `restore_cached_data(true)`, `assign` reads the cached file and replaces its metadata before validating. It needs `DetermineMimeType`, and fails if the file does not exist. Without the setting, client metadata is trusted as-is.
+3. **Cached JSON has no ownership check.** A client can send another user's cache file id, which would then be copied into their record. Check **before** `assign` (works with `per_user(true)` and a context user at upload time):
    ```rust
-   attacher.assign(Assign::Cached(json)).await?;
-   attacher.ensure_valid()?;
-   if attacher.changed() {
-       attacher.refresh_metadata().await?;  // needs DetermineMimeType
-       attacher.validate().await?;
-       attacher.ensure_valid()?;
+   let file = shrine.uploaded_file_from_str(&json)?;
+   if !file.id().starts_with(&format!("users/{user_id}/")) {
+       return Err(Error::BadRequest("unknown file".into()));   // loco_rs::Error
    }
+   attacher.assign(json).await?;
    ```
-3. **Cached JSON has no ownership check.** A client can send another user's cache file id. If it matters, check the `id` prefix in the app (`users/<id>/` with `per_user(true)`).
-4. **Presign does not limit size.** Combine bucket-side limits with the re-validation above.
+4. **Presign does not limit size.** `assign` then loads the whole object into memory to restore metadata, so enforce a size limit on the bucket or proxy.
 5. **`FileSystem::url` without a prefix returns the server's absolute path.** Do not send it to clients; use `download_endpoint` or `FileSystem::with_prefix`. `Memory::url` returns just the `id`.
 6. **`ObjectStoreStorage` does not store Content-Type.** `url` only uses `expires_in` (`host` and `download_as` are ignored). Without `public_base_url` or a signer it errors.
 7. **Cache is never cleaned automatically.** Use a scheduled task or S3 lifecycle rules.
@@ -234,7 +244,7 @@ ShrineRoutes::new(shrine)
 
 ## 9. Differences from Ruby Shrine (not ported)
 
-There is no `activerecord` / `sequel` / `model` / `entity` / `column` / `versions` / `dynamic_storage` / `fallback_storage` / `multi_cache` / `upload_options`.
+There is no `activerecord` / `sequel` / `model` / `entity` / `column` / `versions` / `dynamic_storage` / `fallback_storage` / `multi_cache` / `upload_options`. `delete_promoted` does not exist (removed in 0.2.0).
 Integrate with models via `Attacher::from_data` and a JSON column; use `derivatives` for multiple sizes.
 
 ## 10. Errors
@@ -250,10 +260,11 @@ Integrate with models via `Attacher::from_data` and a JSON column; use `derivati
 - Use `storage::Memory` in tests.
 - Cover at least:
   1. Happy path: `assign` → `finalize` gives `stored()`
-  2. Replace and remove delete the old file
-  3. Invalid MIME / size is rejected
-  4. Unauthenticated upload returns 401
-  5. Unsigned / expired download returns 403
+  2. Replace and remove delete the old stored file
+  3. Forged metadata on assigned cached JSON is rejected
+  4. Invalid MIME / size is rejected
+  5. Unauthenticated upload returns 401
+  6. Unsigned / expired download returns 403
 
 ```sh
 cargo fmt --all
