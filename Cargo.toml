@@ -10,7 +10,7 @@ repository = "https://github.com/TOMOSIA-VIETNAM/loco_shrine"
 readme = "README.md"
 keywords = ["loco", "shrine", "upload", "attachment", "s3"]
 categories = ["web-programming", "filesystem"]
-exclude = [".github/", "target/"]
+exclude = [".github/", "target/", "examples/"]
 
 [features]
 default = []

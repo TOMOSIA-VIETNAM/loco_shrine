@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>todo_app · Uppy + loco_shrine</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://releases.transloadit.com/uppy/v4.13.3/uppy.min.css">
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
+  .box { border: 1px solid #e5e7eb; border-radius: 10px; padding: 1rem; margin: 1rem 0 }
+  .todo { display: flex; gap: 1rem; align-items: center } .todo img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: #eef1f5 }
+  .meta { color: #6b7280; font-size: 12px } .err { color: #b91c1c } code { background: #f3f4f6; padding: 0 4px; border-radius: 4px }
+  input[type=text] { padding: .4rem; width: 60% }
+</style>
+</head>
+<body>
+<h1>Uppy + loco_shrine</h1>
+<p class="meta" id="mode">detecting upload mode…</p>
+<p><a href="/">← plain form demo</a> · JWT (only with <code>SHRINE_REQUIRE_AUTH=true</code>):
+  <input type="text" id="token" placeholder="eyJ..." style="width:40%"></p>
+
+<div class="box">
+  <div id="dashboard"></div>
+  <p><input type="text" id="title" placeholder="Todo title" value="Todo from Uppy"> <button id="create" disabled>Create todo</button></p>
+  <div class="err" id="error"></div>
+</div>
+<div id="list"></div>
+
+<script type="module">
+import { Uppy, Dashboard, AwsS3, XHRUpload } from 'https://releases.transloadit.com/uppy/v4.13.3/uppy.min.mjs';
+
+const $ = (s) => document.querySelector(s);
+$('#token').value = localStorage.getItem('token') || '';
+$('#token').addEventListener('input', (e) => localStorage.setItem('token', e.target.value.trim()));
+const authHeaders = () => localStorage.getItem('token') ? { Authorization: 'Bearer ' + localStorage.getItem('token') } : {};
+const kb = (n) => n == null ? '' : (n / 1024).toFixed(1) + ' KB';
+
+// The presign endpoint answers 501 unless the cache storage is S3.
+const probe = await fetch('/api/presign?filename=probe.png&type=image/png', { headers: authHeaders() });
+const presigned = probe.ok; // 501 => storage can't presign; 401 => paste a JWT and reload
+$('#mode').innerHTML = presigned
+  ? 'Mode: <b>S3 presigned</b> — the browser PUTs straight to RustFS (<code>/api/presign</code>), then the todo is created from the file JSON.'
+  : 'Mode: <b>upload through the app</b> (<code>/api/uploads</code>) — start with <code>SHRINE_DRIVER=s3</code> to try presigned uploads.';
+
+const uppy = new Uppy({
+  restrictions: { maxNumberOfFiles: 1, maxFileSize: 5 * 1024 * 1024, allowedFileTypes: ['image/*'] },
+}).use(Dashboard, { inline: true, target: '#dashboard', height: 300, proudlyDisplayPoweredByUppy: false });
+
+if (presigned) {
+  uppy.use(AwsS3, {
+    shouldUseMultipart: false,
+    async getUploadParameters(file) {
+      const q = new URLSearchParams({ filename: file.name, type: file.type });
+      const res = await fetch('/api/presign?' + q, { headers: authHeaders() });
+      if (!res.ok) throw new Error('presign failed: ' + res.status);
+      const p = await res.json();
+      uppy.setFileMeta(file.id, { shrineId: p.id, shrineStorage: p.storage }); // remember where it goes
+      return { method: p.method, url: p.url, fields: p.fields, headers: p.headers };
+    },
+  });
+} else {
+  uppy.use(XHRUpload, { endpoint: '/api/uploads', fieldName: 'file', formData: true, headers: () => authHeaders() });
+}
+
+let uploaded = null; // Shrine file JSON, sent to the app with the form
+uppy.on('upload-success', (file, response) => {
+  uploaded = presigned
+    ? { id: file.meta.shrineId, storage: file.meta.shrineStorage,
+        metadata: { filename: file.name, size: file.size, mime_type: file.type } } // client supplied: the server re-extracts it
+    : response.body;
+  $('#create').disabled = false;
+  $('#error').textContent = '';
+});
+uppy.on('upload-error', (file, error) => { $('#error').textContent = 'Upload failed: ' + error.message; });
+uppy.on('file-removed', () => { uploaded = null; $('#create').disabled = true; });
+uppy.on('file-added', () => { uploaded = null; $('#create').disabled = true; uppy.upload(); });
+
+$('#create').onclick = async () => {
+  const fd = new FormData();
+  fd.append('title', $('#title').value);
+  fd.append('image_data', JSON.stringify(uploaded));
+  const res = await fetch('/api/todos', { method: 'POST', body: fd, headers: authHeaders() });
+  if (!res.ok) { const j = await res.json().catch(() => ({})); $('#error').textContent = j.description || j.error || res.statusText; return; }
+  uppy.cancelAll(); uploaded = null; $('#create').disabled = true;
+  load(); setTimeout(load, 1000); // thumbnails come from a background job
+};
+
+async function load() {
+  const todos = await (await fetch('/api/todos')).json();
+  $('#list').innerHTML = todos.map((t) => `<div class="box todo"><img src="${t.image_url}" alt="">
+    <div><b>${t.title.replace(/</g, '&lt;')}</b><div class="meta">${t.image ? `${t.image.filename} · ${t.image.mime_type} · ${kb(t.image.size)} · ${t.image.width}x${t.image.height} · thumbnails: ${Object.keys(t.image.thumbnails).join(', ') || 'pending'}` : 'no image'}</div></div></div>`).join('');
+}
+load();
+</script>
+</body>
+</html>

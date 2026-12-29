@@ -1,0 +1,65 @@
+# `docker compose up -d`            -> RustFS only (local S3 for Uppy / presigned uploads)
+# `docker compose --profile app up` -> also the app image (needs JWT_SECRET in .env)
+#
+#   SHRINE_DRIVER=s3 cargo loco start     # then open http://localhost:5150/uppy
+#
+# RustFS console: http://localhost:9001 (rustfsadmin / rustfsadmin). Development
+# only: default credentials and open CORS must not be used in production.
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: examples/todo_app/Dockerfile
+    ports:
+      - "${PORT:-5150}:5150"
+    environment:
+      LOCO_ENV: production
+      HOST: ${HOST:-http://localhost:5150}
+      DATABASE_URL: sqlite:///data/todo_app.sqlite?mode=rwc
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      MAILER_HOST: ${MAILER_HOST:-localhost}
+      MAILER_PORT: ${MAILER_PORT:-587}
+      MAILER_USER: ${MAILER_USER:-unset}
+      MAILER_PASSWORD: ${MAILER_PASSWORD:-unset}
+    volumes:
+      - app-data:/data
+    restart: unless-stopped
+    profiles: ["app"]
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    ports:
+      - "9000:9000" # S3 API
+      - "9001:9001" # console
+    environment:
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+      RUSTFS_CONSOLE_ENABLE: "true"
+      # the browser PUTs straight to the S3 API from the app's origin
+      RUSTFS_CORS_ALLOWED_ORIGINS: "http://localhost:5150,http://127.0.0.1:5150"
+      RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS: "*"
+    volumes:
+      - rustfs-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # creates the bucket once RustFS is up
+  rustfs-init:
+    image: amazon/aws-cli:latest
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: rustfsadmin
+      AWS_SECRET_ACCESS_KEY: rustfsadmin
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket shrine-demo || true
+
+volumes:
+  app-data:
+  rustfs-data:
