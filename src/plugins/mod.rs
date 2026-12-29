@@ -21,9 +21,10 @@
 //! | endpoint authentication / `upload_context` | none built in, like Shrine: wrap the routes with a middleware, or use [`Authorizer`] to reject and set the upload [`Context`] |
 //! | mounting all endpoints | [`ShrineRoutes`] |
 //! | `backgrounding` / `atomic_helpers` | [`backgrounding`], `Attacher::atomic_promote` |
-//! | `keep_files`, `delete_promoted`, `remove_invalid`, `default_url`, `url_options`, `mirroring`, `default_storage` | [`ShrineBuilder`] settings |
+//! | `keep_files`, `remove_invalid`, `default_url`, `url_options`, `mirroring`, `default_storage` | [`ShrineBuilder`] settings |
 //! | `type_predicates` | `UploadedFile::is_image` & co |
 //! | `refresh_metadata` | `Attacher::refresh_metadata` |
+//! | `restore_cached_data` | [`ShrineBuilder::restore_cached_data`] |
 //! | `cached_attachment_data` | `Attacher::cached_data` |
 //! | `remove_attachment` | `Attacher::remove` |
 //! | `instrumentation` | `tracing` events, target `shrine` |

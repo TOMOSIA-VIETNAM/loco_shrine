@@ -22,7 +22,7 @@ hoặc thêm thủ công vào `Cargo.toml`:
 
 ```toml
 [dependencies]
-loco_shrine = { version = "0.1", features = ["image"] }
+loco_shrine = { version = "0.2", features = ["image"] }
 ```
 
 Feature (mặc định đều tắt, chỉ bật cái cần dùng):
@@ -51,14 +51,14 @@ Sau đó tích hợp vào app: xem [Cách dùng](#cách-dùng) bên dưới.
 Bảng ánh xạ plugin nằm trong [`plugins`](src/plugins/mod.rs): `determine_mime_type`, `store_dimensions`,
 `signature`, `add_metadata`, `pretty_location`, `infer_extension`, `validation_helpers`, `derivatives`,
 `data_uri`, `remote_url`, `upload_endpoint`, `presign_endpoint`, `download_endpoint`, `backgrounding`,
-`atomic_helpers`, `keep_files`, `delete_promoted`, `remove_invalid`, `default_url`, `url_options`,
-`mirroring`, `type_predicates`, `refresh_metadata`, `cached_attachment_data`, `remove_attachment`,
+`atomic_helpers`, `keep_files`, `remove_invalid`, `default_url`, `url_options`,
+`mirroring`, `type_predicates`, `refresh_metadata`, `restore_cached_data`, `cached_attachment_data`, `remove_attachment`,
 `instrumentation` (`tracing`, target `shrine`).
 
 Không port vì đặc thù Ruby hoặc đã có Loco/SeaORM: `activerecord`/`sequel`/`entity`/`model`
 (dùng `Attacher::from_data` + cột JSON), `column`, `module_include`, `rack_file`, `rack_response`,
 `form_assign`, `included`, `dynamic_storage`, `fallback_storage`, `multi_cache`, `versions`, `tempfile`,
-`restore_cached_data`, `upload_options`, `delete_raw`, `metadata_attributes`.
+`delete_promoted` (Shrine 3 đã bỏ), `upload_options`, `delete_raw`, `metadata_attributes`.
 
 ## Cách dùng
 
@@ -133,7 +133,10 @@ Ví dụ `todo_app` cấu hình qua `settings.shrine.require_auth` và `settings
 
 * File được buffer trong RAM (`bytes::Bytes`), không streaming; dùng `max_size` của `upload_endpoint`
   và `Validation::max_size`.
-* `DetermineMimeType` dùng magic bytes (`infer`), sau đó fallback theo đuôi file. Shrine dùng `file(1)`.
+* Upload qua presign không bị `UploadEndpoint::allowed_extensions` kiểm tra (giống Shrine). Nếu cho tải
+  storage cache từ cùng origin với app, hãy giới hạn loại file được presign hoặc được phục vụ, nếu không HTML/SVG có thể chạy trên đó.
+* `DetermineMimeType` dùng magic bytes (`infer`); nội dung binary không nhận dạng được là `application/octet-stream`.
+  Shrine dùng `file(1)`.
 * File cached không tự hết hạn; dọn storage cache bằng scheduled task (`Storage::clear`, hoặc lifecycle rule của S3).
 * `Attacher::atomic_promote` là compare-and-set: closure `persist(expected, new)` phải chạy
   `UPDATE ... WHERE column = expected` (Shrine thì khóa dòng).

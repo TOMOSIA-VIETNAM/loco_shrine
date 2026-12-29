@@ -261,7 +261,6 @@ async fn mirroring_and_atomic_promote() {
         .storage("store", store.clone())
         .storage("backup", backup.clone())
         .mirror("store", &["backup"])
-        .delete_promoted(true)
         .build()
         .unwrap();
     let mut a = Attacher::new(&shrine);
@@ -436,10 +435,69 @@ async fn refresh_metadata_replaces_forged_client_metadata() {
     assert_eq!(a.file().unwrap().mime_type(), Some("text/plain"));
     a.validate().await.unwrap();
     assert_eq!(a.errors().len(), 1);
-    assert!(
-        !a.attached() && cache.is_empty().await,
-        "invalid file removed"
+    assert!(!a.attached(), "invalid file deassigned");
+    assert_eq!(cache.len().await, 1, "a client-named file is never deleted");
+}
+
+#[tokio::test]
+async fn restore_cached_data_validates_the_real_content() {
+    use loco_shrine::storage::{Storage, UploadOptions};
+
+    let (b, cache, _) = base();
+    let shrine = b
+        .plugin(DetermineMimeType)
+        .plugin(Validation::new().allowed_mime_types(["image/png"]))
+        .remove_invalid(true)
+        .restore_cached_data(true)
+        .build()
+        .unwrap();
+    let png = Upload::from_data_uri(PNG).unwrap().data;
+    for (id, data) in [("ok", png), ("bad", "just text".into())] {
+        cache
+            .upload(data, id, &UploadOptions::default())
+            .await
+            .unwrap();
+    }
+
+    // no metadata at all, as after a presigned upload
+    let mut a = Attacher::new(&shrine);
+    a.assign(json!({"id": "ok", "storage": "cache"}))
+        .await
+        .unwrap();
+    a.ensure_valid().unwrap();
+    assert_eq!(a.file().unwrap().mime_type(), Some("image/png"));
+
+    // forged metadata is replaced before validating
+    let mut b2 = Attacher::new(&shrine);
+    b2.assign(json!({"id": "bad", "storage": "cache", "metadata": {"mime_type": "image/png"}}))
+        .await
+        .unwrap();
+    assert!(!b2.errors().is_empty() && !b2.attached());
+    assert_eq!(cache.len().await, 2);
+}
+
+#[tokio::test]
+async fn replaced_derivatives_are_kept_until_deleted_by_the_caller() {
+    let (b, _, store) = base();
+    let shrine = b.build().unwrap();
+    let mut a = Attacher::new(&shrine);
+    a.attach(text("a.txt", "a")).await.unwrap();
+    let derivative = || BTreeMap::from([("d".to_owned(), text("d.txt", "d"))]);
+    a.add_derivatives(derivative()).await.unwrap();
+    let old = a.derivative("d").unwrap().clone();
+    a.add_derivatives(derivative()).await.unwrap();
+    assert!(old.exists().await.unwrap());
+    assert_eq!(store.len().await, 3);
+}
+
+#[test]
+fn unknown_binary_is_not_typed_by_its_extension() {
+    let binary = [0u8, 159, 146, 150];
+    assert_eq!(
+        DetermineMimeType::detect(&binary, Some("file.png")).as_deref(),
+        Some("application/octet-stream")
     );
+    assert_eq!(DetermineMimeType::detect(b"", Some("file.png")), None);
 }
 
 #[tokio::test]
